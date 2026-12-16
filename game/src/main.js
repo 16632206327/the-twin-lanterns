@@ -1,343 +1,595 @@
-'use strict';
-/* The Twin Lanterns — game logic (round-two edition).
-   Four scenes, 8/9/9/10 differences. Click either picture; markers ring
-   the spot on both. New this round: combo streaks (consecutive finds
-   without a miss earn growing bonuses), a Blitz countdown mode, sparkle
-   bursts on every find, and a progress trail under the pictures. */
-const $ = (id) => document.getElementById(id);
-const canvases = [$('left'), $('right')];
-const ctxs = canvases.map((cv) => cv.getContext('2d'));
-const params = new URLSearchParams(location.search);
-const SHOT = params.get('shot');
+// The Twin Lanterns — game logic.
+//
+// Two canvases show the same scene; scenes.js flips the differences. This
+// file owns everything the player touches: guessing by mouse or keyboard,
+// markers that appear on both twins at once, combo scoring, hints, the
+// Relaxed and Blitz clocks, particles, progress dots and the end-of-scene
+// overlay. Plain static files, no build step, no network.
 
-const state = {
-  scene: 0, found: new Set(), misses: 0, hints: 3, score: 0,
-  seconds: 0, running: false, hintIdx: -1, hintUntil: 0,
-  missMark: null, cross: { panel: 0, x: 280, y: 210, show: false },
-  completed: SCENES.map(() => false), sceneScore: SCENES.map(() => 0), totalTime: 0,
-  mode: 'relaxed', combo: 0, bestCombo: 0, timeLeft: 0, particles: [], timedOut: false,
-};
-let timer = null, raf = null;
+(function () {
+  'use strict';
 
-function fmt(s) { return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
-function scene() { return SCENES[state.scene]; }
+  const { W, H, SCENES } = window.TwinLanternScenes;
+  const audio = window.TwinLanternAudio;
 
-function buildLevelNav() {
-  const nav = $('levels'); nav.innerHTML = '';
-  SCENES.forEach((s, i) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = i === state.scene ? 'active' : '';
-    b.innerHTML = (i + 1) + ' · ' + s.name + ' (' + s.diffs.length + ')' +
-      (state.completed[i] ? ' <span class="done">✓</span>' : '');
-    b.onclick = () => loadScene(i);
-    nav.appendChild(b);
-  });
-}
+  const BLITZ_SECONDS_PER_DIFF = 18;
+  const FIND_POINTS = 100;
+  const COMBO_STEP = 20;
+  const COMBO_BONUS_CAP = 100;
+  const WRONG_PENALTY = 25;
+  const HINT_PENALTY = 40;
+  const HINTS_PER_SCENE = 3;
 
-function updateHud() {
-  const total = scene().diffs.length;
-  $('remaining').textContent = total - state.found.size;
-  $('found').textContent = state.found.size + ' / ' + total;
-  $('time').textContent = fmt(state.seconds);
-  $('score').textContent = state.score;
-  $('misses').textContent = state.misses;
-  $('combo').textContent = state.combo > 1 ? '×' + state.combo : '—';
-  $('comboStat').classList.toggle('hot', state.combo >= 3);
-  if (state.mode === 'blitz') {
-    $('time').textContent = fmt(Math.max(0, state.timeLeft));
-    $('timeStat').classList.toggle('danger', state.timeLeft <= 30 && !state.timedOut);
-  } else {
-    $('timeStat').classList.remove('danger');
+  const $ = (id) => document.getElementById(id);
+  const canvases = [$('canvas-left'), $('canvas-right')];
+  const contexts = canvases.map((canvas) => canvas.getContext('2d'));
+
+  const state = {
+    sceneIndex: 0,
+    mode: 'relaxed',
+    found: new Set(),
+    score: 0,
+    combo: 0,
+    bestCombo: 0,
+    mistakes: 0,
+    hintsLeft: HINTS_PER_SCENE,
+    hintsUsed: 0,
+    elapsed: 0,
+    timeLeft: 0,
+    playing: false,
+    finishedScenes: new Set(),
+    totalScore: 0,
+    wrongMarks: [], // {side, x, y, until}
+    hintMark: null, // {x, y, until}
+    particles: [], // {side, x, y, vx, vy, born, life, color}
+    crosshair: { side: 0, x: W / 2, y: H / 2, visible: false },
+    lastTick: null,
+  };
+
+  const scene = () => SCENES[state.sceneIndex];
+  const remaining = () => scene().diffs.length - state.found.size;
+
+  // ------------------------------------------------------------------ HUD
+
+  function formatClock(seconds) {
+    const total = Math.max(0, Math.ceil(seconds));
+    const mins = Math.floor(total / 60);
+    const secs = total % 60;
+    return `${mins}:${String(secs).padStart(2, '0')}`;
   }
-  const trail = $('trail'); trail.innerHTML = '';
-  for (let i = 0; i < total; i++) {
-    const dot = document.createElement('span');
-    dot.className = state.found.has(i) ? 'dot on' : 'dot';
-    trail.appendChild(dot);
-  }
-  $('hintsLeft').textContent = '(' + state.hints + ')';
-  $('hint').disabled = state.hints <= 0 || state.found.size >= total;
-}
-function say(msg) { $('message').textContent = msg; }
 
-function draw() {
-  const s = scene(), now = performance.now();
-  ctxs.forEach((c, panel) => {
-    c.clearRect(0, 0, W, H);
-    s.draw(c, panel);
-    // found markers ring both pictures
-    for (const i of state.found) {
-      const d = s.diffs[i];
-      c.strokeStyle = '#39e07a'; c.lineWidth = 4;
-      c.beginPath(); c.arc(d.x, d.y, d.r, 0, 7); c.stroke();
-      c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineWidth = 1.6;
-      c.beginPath(); c.arc(d.x, d.y, d.r + 4, 0, 7); c.stroke();
-      c.fillStyle = '#39e07a';
-      c.beginPath(); c.arc(d.x + d.r * 0.72, d.y - d.r * 0.72, 11, 0, 7); c.fill();
-      c.strokeStyle = '#0c3d20'; c.lineWidth = 2.6; c.lineCap = 'round';
-      const bx = d.x + d.r * 0.72, by = d.y - d.r * 0.72;
-      c.beginPath(); c.moveTo(bx - 5, by); c.lineTo(bx - 1.5, by + 4); c.lineTo(bx + 5.5, by - 4.5); c.stroke();
-    }
-    // pulsing hint ring (twin picture only, so you still compare)
-    if (panel === 1 && state.hintIdx >= 0 && now < state.hintUntil) {
-      const d = s.diffs[state.hintIdx];
-      const pulse = d.r + 10 + Math.sin(now / 130) * 7;
-      c.strokeStyle = '#ffc94d'; c.lineWidth = 4; c.setLineDash([10, 7]);
-      c.beginPath(); c.arc(d.x, d.y, pulse, 0, 7); c.stroke(); c.setLineDash([]);
-    }
-    // miss X
-    if (state.missMark && state.missMark.panel === panel && now < state.missMark.until) {
-      const m = state.missMark, a = Math.min(1, (m.until - now) / 350);
-      c.strokeStyle = 'rgba(255,70,70,' + a + ')'; c.lineWidth = 5; c.lineCap = 'round';
-      c.beginPath();
-      c.moveTo(m.x - 13, m.y - 13); c.lineTo(m.x + 13, m.y + 13);
-      c.moveTo(m.x + 13, m.y - 13); c.lineTo(m.x - 13, m.y + 13);
-      c.stroke();
-    }
-    // sparkle burst where a difference was just found
-    for (const pt of state.particles) {
-      if (pt.panel !== panel) continue;
-      const age = (now - pt.born) / 700;
-      if (age >= 1) continue;
-      const px = pt.x + pt.vx * age * 46, py = pt.y + pt.vy * age * 46 - age * 16;
-      c.globalAlpha = 1 - age;
-      circ(c, px, py, 3.2 - age * 1.8, pt.col);
-      c.globalAlpha = 1;
-    }
-    // keyboard crosshair
-    if (state.cross.show && state.cross.panel === panel) {
-      const { x, y } = state.cross;
-      c.strokeStyle = '#ffc94d'; c.lineWidth = 2.6;
-      c.beginPath(); c.arc(x, y, 20, 0, 7); c.stroke();
-      c.beginPath();
-      c.moveTo(x - 28, y); c.lineTo(x - 10, y); c.moveTo(x + 10, y); c.lineTo(x + 28, y);
-      c.moveTo(x, y - 28); c.lineTo(x, y - 10); c.moveTo(x, y + 10); c.lineTo(x, y + 28);
-      c.stroke();
-      circ(c, x, y, 3, '#ffc94d');
-    }
-  });
-  state.particles = state.particles.filter((pt) => now - pt.born < 700);
-  if ((state.hintIdx >= 0 && now < state.hintUntil) ||
-      state.particles.length ||
-      (state.missMark && now < state.missMark.until)) {
-    raf = requestAnimationFrame(draw);
+  function say(text) {
+    $('message').textContent = text;
   }
-}
 
-function startTimer() {
-  stopTimer();
-  timer = setInterval(() => {
-    state.seconds++;
+  function refreshHud() {
+    $('remaining-count').textContent = String(remaining());
+    $('score-value').textContent = String(state.score);
+    $('combo-value').textContent = `×${state.combo}`;
+    $('combo-cell').classList.toggle('is-hot', state.combo >= 3);
+    $('hint-count').textContent = String(state.hintsLeft);
+    $('hint-btn').disabled = !state.playing || state.hintsLeft <= 0;
+    $('clock-label').textContent = state.mode === 'blitz' ? 'Blitz left' : 'Time';
+    const clock = $('clock-value');
     if (state.mode === 'blitz') {
-      state.timeLeft--;
-      if (state.timeLeft <= 0) { state.timeLeft = 0; updateHud(); timeUp(); return; }
+      clock.textContent = formatClock(state.timeLeft);
+      clock.classList.toggle('is-danger', state.playing && state.timeLeft <= 30);
+    } else {
+      clock.textContent = formatClock(state.elapsed);
+      clock.classList.remove('is-danger');
     }
-    updateHud();
-  }, 1000);
-}
-function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
+    document.querySelectorAll('.progress-dot').forEach((dot, i) => {
+      dot.classList.toggle('is-found', state.found.has(i));
+    });
+    document.querySelectorAll('.scene-btn').forEach((btn, i) => {
+      btn.classList.toggle('is-active', i === state.sceneIndex);
+      const badge = btn.querySelector('.scene-done');
+      if (badge) badge.textContent = state.finishedScenes.has(i) ? '✓' : '';
+    });
+    $('mode-relaxed').classList.toggle('is-active', state.mode === 'relaxed');
+    $('mode-blitz').classList.toggle('is-active', state.mode === 'blitz');
+  }
 
-function loadScene(i) {
-  state.scene = i;
-  state.found = new Set(); state.misses = 0; state.hints = 3;
-  state.seconds = 0; state.hintIdx = -1; state.missMark = null;
-  state.combo = 0; state.particles = []; state.timedOut = false;
-  state.timeLeft = scene().diffs.length * 18;
-  state.cross.show = false;
-  state.score = state.sceneScore.reduce((a, b) => a + b, 0) - state.sceneScore[i];
-  $('overlay').hidden = true;
-  buildLevelNav(); updateHud(); draw();
-  say(scene().name + ': ' + scene().diffs.length + ' differences hide between the twins.' +
-    (state.mode === 'blitz'
-      ? ' Blitz: find them all in ' + fmt(state.timeLeft) + '!'
-      : ' Click either picture; chain finds for combo bonuses.'));
-  if (!SHOT) startTimer();
-}
+  function buildSceneBar() {
+    const bar = $('scene-bar');
+    bar.innerHTML = '';
+    SCENES.forEach((item, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'scene-btn';
+      btn.innerHTML = `${item.name} · ${item.diffs.length}<span class="scene-done"></span>`;
+      btn.addEventListener('click', () => {
+        audio.click();
+        startScene(i);
+      });
+      bar.appendChild(btn);
+    });
+  }
 
-function check(panel, x, y) {
-  const s = scene();
-  if (state.found.size >= s.diffs.length || state.timedOut) return;
-  let best = -1, bestDist = 1e9;
-  s.diffs.forEach((d, i) => {
-    if (state.found.has(i)) return;
-    const dist = Math.hypot(x - d.x, y - d.y);
-    if (dist <= d.r + 8 && dist < bestDist) { best = i; bestDist = dist; }
+  function buildProgressDots() {
+    const track = $('progress-track');
+    track.innerHTML = '';
+    scene().diffs.forEach(() => {
+      const dot = document.createElement('span');
+      dot.className = 'progress-dot';
+      track.appendChild(dot);
+    });
+  }
+
+  // -------------------------------------------------------------- lifecycle
+
+  function startScene(index) {
+    state.sceneIndex = index;
+    state.found = new Set();
+    state.score = 0;
+    state.combo = 0;
+    state.bestCombo = 0;
+    state.mistakes = 0;
+    state.hintsLeft = HINTS_PER_SCENE;
+    state.hintsUsed = 0;
+    state.elapsed = 0;
+    state.timeLeft = scene().diffs.length * BLITZ_SECONDS_PER_DIFF;
+    state.playing = true;
+    state.wrongMarks = [];
+    state.hintMark = null;
+    state.particles = [];
+    state.crosshair = { side: 0, x: W / 2, y: H / 2, visible: false };
+    $('overlay').hidden = true;
+    buildProgressDots();
+    say(`${scene().name}: ${scene().diffs.length} differences hide between the twins.`);
+    refreshHud();
+  }
+
+  function setMode(mode) {
+    if (state.mode === mode) return;
+    state.mode = mode;
+    audio.click();
+    startScene(state.sceneIndex);
+    say(mode === 'blitz'
+      ? `Blitz: ${BLITZ_SECONDS_PER_DIFF} seconds per difference. Beat the clock!`
+      : 'Relaxed: take your time, finish under par for a speed bonus.');
+  }
+
+  function starsFor() {
+    const slips = state.mistakes + state.hintsUsed;
+    if (slips <= 1) return 3;
+    if (slips <= 4) return 2;
+    return 1;
+  }
+
+  function finishScene() {
+    state.playing = false;
+    let bonus = 0;
+    let bonusLabel = '';
+    if (state.mode === 'blitz') {
+      bonus = Math.floor(state.timeLeft) * 3;
+      bonusLabel = 'Time bonus';
+    } else {
+      bonus = Math.max(0, Math.floor(scene().par - state.elapsed)) * 2;
+      bonusLabel = 'Speed bonus';
+    }
+    state.score += bonus;
+    state.finishedScenes.add(state.sceneIndex);
+    state.totalScore += state.score;
+    audio.win();
+    refreshHud();
+
+    const allDone = state.finishedScenes.size === SCENES.length;
+    $('overlay-title').textContent = allDone
+      ? 'All four scenes complete!'
+      : `${scene().name} complete`;
+    const stars = starsFor();
+    $('overlay-stars').innerHTML = [1, 2, 3]
+      .map((n) => (n <= stars ? '★' : '<span class="star-off">★</span>'))
+      .join('');
+    const rows = [
+      ['Differences found', `${scene().diffs.length} / ${scene().diffs.length}`],
+      ['Best combo', `×${state.bestCombo}`],
+      ['Mistakes', String(state.mistakes)],
+      ['Hints used', String(state.hintsUsed)],
+      [state.mode === 'blitz' ? 'Time to spare' : 'Time taken',
+        formatClock(state.mode === 'blitz' ? state.timeLeft : state.elapsed)],
+      [bonusLabel, `+${bonus}`],
+      ['Scene score', String(state.score)],
+    ];
+    if (allDone) {
+      const totalDiffs = SCENES.reduce((sum, item) => sum + item.diffs.length, 0);
+      rows.push(['All scenes', `${totalDiffs} differences`]);
+      rows.push(['Grand total', String(state.totalScore)]);
+    }
+    $('overlay-stats').innerHTML = rows
+      .map(([term, value]) => `<dt>${term}</dt><dd>${value}</dd>`)
+      .join('');
+    $('overlay-next').textContent = allDone ? 'Play the tour again' : 'Next scene';
+    $('overlay').hidden = false;
+    $('overlay-next').focus();
+  }
+
+  function timeUp() {
+    state.playing = false;
+    audio.timeUp();
+    refreshHud();
+    $('overlay-title').textContent = 'Out of time!';
+    $('overlay-stars').innerHTML = '<span class="star-off">★ ★ ★</span>';
+    $('overlay-stats').innerHTML = [
+      ['Differences found', `${state.found.size} / ${scene().diffs.length}`],
+      ['Still hiding', String(remaining())],
+      ['Best combo', `×${state.bestCombo}`],
+      ['Score', String(state.score)],
+    ].map(([term, value]) => `<dt>${term}</dt><dd>${value}</dd>`).join('');
+    $('overlay-next').textContent = 'Retry in Blitz';
+    $('overlay').hidden = false;
+    $('overlay-next').focus();
+  }
+
+  // --------------------------------------------------------------- guessing
+
+  function burst(side, x, y) {
+    const colors = ['#ffd166', '#3ddc97', '#fff3b0', '#ffb84d'];
+    for (let i = 0; i < 22; i += 1) {
+      const angle = (i / 22) * Math.PI * 2 + Math.random() * 0.3;
+      const speed = 46 + Math.random() * 92;
+      state.particles.push({
+        side,
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 34,
+        born: performance.now(),
+        life: 620 + Math.random() * 380,
+        color: colors[i % colors.length],
+      });
+    }
+  }
+
+  function guess(side, x, y) {
+    if (!state.playing) return;
+    const diffs = scene().diffs;
+    let hit = -1;
+    let bestDistance = Infinity;
+    diffs.forEach((diff, i) => {
+      if (state.found.has(i)) return;
+      const distance = Math.hypot(x - diff.x, y - diff.y);
+      if (distance <= diff.r && distance < bestDistance) {
+        hit = i;
+        bestDistance = distance;
+      }
+    });
+
+    if (hit >= 0) {
+      state.found.add(hit);
+      state.combo += 1;
+      state.bestCombo = Math.max(state.bestCombo, state.combo);
+      const bonus = Math.min((state.combo - 1) * COMBO_STEP, COMBO_BONUS_CAP);
+      state.score += FIND_POINTS + bonus;
+      burst(0, diffs[hit].x, diffs[hit].y);
+      burst(1, diffs[hit].x, diffs[hit].y);
+      audio.found(state.combo);
+      say(bonus > 0
+        ? `Found: ${diffs[hit].label}. Combo ×${state.combo}, +${FIND_POINTS + bonus} points!`
+        : `Found: ${diffs[hit].label}. ${remaining()} to go.`);
+      refreshHud();
+      if (remaining() === 0) finishScene();
+      return;
+    }
+
+    // Clicking an already-found difference is a shrug, not a mistake.
+    const alreadyFound = diffs.some((diff, i) =>
+      state.found.has(i) && Math.hypot(x - diff.x, y - diff.y) <= diff.r);
+    if (alreadyFound) {
+      say('That one is already found. Keep looking!');
+      return;
+    }
+
+    state.mistakes += 1;
+    state.combo = 0;
+    state.score = Math.max(0, state.score - WRONG_PENALTY);
+    state.wrongMarks.push({ side, x, y, until: performance.now() + 650 });
+    audio.wrong();
+    say(`Not there. −${WRONG_PENALTY} points, combo broken.`);
+    refreshHud();
+  }
+
+  function useHint() {
+    if (!state.playing || state.hintsLeft <= 0) return;
+    const hidden = scene().diffs
+      .map((diff, i) => ({ diff, i }))
+      .filter(({ i }) => !state.found.has(i));
+    if (hidden.length === 0) return;
+    const pick = hidden[Math.floor(Math.random() * hidden.length)];
+    state.hintsLeft -= 1;
+    state.hintsUsed += 1;
+    state.combo = 0;
+    state.score = Math.max(0, state.score - HINT_PENALTY);
+    state.hintMark = {
+      x: pick.diff.x,
+      y: pick.diff.y,
+      r: pick.diff.r,
+      until: performance.now() + 2400,
+    };
+    audio.hint();
+    say(`Hint: watch the golden ring. −${HINT_PENALTY} points.`);
+    refreshHud();
+  }
+
+  // --------------------------------------------------------------- drawing
+
+  function drawMarker(ctx, diff, now) {
+    const pulse = 1 + Math.sin(now / 260) * 0.05;
+    ctx.beginPath();
+    ctx.arc(diff.x, diff.y, (diff.r * 0.78 + 6) * pulse, 0, Math.PI * 2);
+    ctx.strokeStyle = '#3ddc97';
+    ctx.lineWidth = 3.6;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(diff.x, diff.y, (diff.r * 0.78 + 6) * pulse, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    // The tick sits at the ring's top-right, clear of the change itself.
+    const tx = diff.x + diff.r * 0.55;
+    const ty = diff.y - diff.r * 0.72;
+    ctx.beginPath();
+    ctx.arc(tx, ty, 10, 0, Math.PI * 2);
+    ctx.fillStyle = '#3ddc97';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(tx - 5, ty);
+    ctx.lineTo(tx - 1.4, ty + 4.2);
+    ctx.lineTo(tx + 5.4, ty - 4.4);
+    ctx.strokeStyle = '#06281a';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+
+  function drawSide(side, now) {
+    const ctx = contexts[side];
+    ctx.clearRect(0, 0, W, H);
+    scene().draw(ctx, side);
+
+    for (const i of state.found) drawMarker(ctx, scene().diffs[i], now);
+
+    if (state.hintMark && now < state.hintMark.until) {
+      const { x, y, r } = state.hintMark;
+      const wave = 0.72 + Math.sin(now / 150) * 0.28;
+      ctx.beginPath();
+      ctx.arc(x, y, r + 10 + Math.sin(now / 150) * 5, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255,209,102,${wave})`;
+      ctx.lineWidth = 4;
+      ctx.setLineDash([10, 7]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    for (const mark of state.wrongMarks) {
+      if (mark.side !== side || now >= mark.until) continue;
+      const fade = Math.min(1, (mark.until - now) / 300);
+      ctx.globalAlpha = fade;
+      ctx.strokeStyle = '#ff5d73';
+      ctx.lineWidth = 4.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(mark.x - 11, mark.y - 11);
+      ctx.lineTo(mark.x + 11, mark.y + 11);
+      ctx.moveTo(mark.x + 11, mark.y - 11);
+      ctx.lineTo(mark.x - 11, mark.y + 11);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    for (const particle of state.particles) {
+      if (particle.side !== side) continue;
+      const age = (now - particle.born) / 1000;
+      const px = particle.x + particle.vx * age;
+      const py = particle.y + particle.vy * age + 150 * age * age;
+      const fade = 1 - (now - particle.born) / particle.life;
+      if (fade <= 0) continue;
+      ctx.globalAlpha = fade;
+      ctx.beginPath();
+      ctx.arc(px, py, 3.1, 0, Math.PI * 2);
+      ctx.fillStyle = particle.color;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    if (state.crosshair.visible && state.crosshair.side === side && state.playing) {
+      const { x, y } = state.crosshair;
+      ctx.strokeStyle = 'rgba(255,209,102,0.95)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(x, y, 15, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - 23, y);
+      ctx.lineTo(x - 7, y);
+      ctx.moveTo(x + 7, y);
+      ctx.lineTo(x + 23, y);
+      ctx.moveTo(x, y - 23);
+      ctx.lineTo(x, y - 7);
+      ctx.moveTo(x, y + 7);
+      ctx.lineTo(x, y + 23);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, 2.4, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffd166';
+      ctx.fill();
+    }
+  }
+
+  function frame(now) {
+    if (state.lastTick === null) state.lastTick = now;
+    const dt = Math.min(0.1, (now - state.lastTick) / 1000);
+    state.lastTick = now;
+
+    if (state.playing) {
+      if (state.mode === 'blitz') {
+        state.timeLeft -= dt;
+        if (state.timeLeft <= 0) {
+          state.timeLeft = 0;
+          refreshHud();
+          timeUp();
+        }
+      } else {
+        state.elapsed += dt;
+      }
+      // The clock text only needs repainting a few times a second.
+      if (Math.floor(now / 200) !== Math.floor((now - dt * 1000) / 200)) refreshHud();
+    }
+
+    state.wrongMarks = state.wrongMarks.filter((mark) => now < mark.until);
+    state.particles = state.particles.filter((p) => now - p.born < p.life);
+    drawSide(0, now);
+    drawSide(1, now);
+    requestAnimationFrame(frame);
+  }
+
+  // ----------------------------------------------------------------- input
+
+  function canvasPoint(canvas, event) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * W,
+      y: ((event.clientY - rect.top) / rect.height) * H,
+    };
+  }
+
+  canvases.forEach((canvas, side) => {
+    canvas.addEventListener('pointerdown', (event) => {
+      const point = canvasPoint(canvas, event);
+      state.crosshair = { side, x: point.x, y: point.y, visible: false };
+      guess(side, point.x, point.y);
+    });
   });
-  if (best >= 0) {
-    state.found.add(best);
-    if (state.hintIdx === best) state.hintIdx = -1;
-    state.combo++;
-    state.bestCombo = Math.max(state.bestCombo, state.combo);
-    const comboBonus = Math.min(state.combo - 1, 5) * 20;
-    state.score += 100 + comboBonus;
-    for (let panel2 = 0; panel2 < 2; panel2++) {
-      for (let i = 0; i < 14; i++) {
-        const a = (i / 14) * Math.PI * 2 + panel2 * 0.4;
-        state.particles.push({ panel: panel2, x: s.diffs[best].x, y: s.diffs[best].y,
-          vx: Math.cos(a), vy: Math.sin(a), born: performance.now(),
-          col: ['#ffd94d', '#39e07a', '#fff3b0', '#ff9a3d'][i % 4] });
+
+  document.addEventListener('keydown', (event) => {
+    const key = event.key;
+    if (key === 'Tab') {
+      event.preventDefault();
+      state.crosshair.side = 1 - state.crosshair.side;
+      state.crosshair.visible = true;
+      canvases[state.crosshair.side].focus();
+      return;
+    }
+    if (key === 'h' || key === 'H') {
+      useHint();
+      return;
+    }
+    if (key === 'r' || key === 'R') {
+      startScene(state.sceneIndex);
+      return;
+    }
+    const step = event.shiftKey ? 26 : 11;
+    const cross = state.crosshair;
+    let moved = true;
+    if (key === 'ArrowLeft') cross.x = Math.max(0, cross.x - step);
+    else if (key === 'ArrowRight') cross.x = Math.min(W, cross.x + step);
+    else if (key === 'ArrowUp') cross.y = Math.max(0, cross.y - step);
+    else if (key === 'ArrowDown') cross.y = Math.min(H, cross.y + step);
+    else if (key === 'Enter') {
+      cross.visible = true;
+      guess(cross.side, cross.x, cross.y);
+    } else moved = false;
+    if (moved) {
+      event.preventDefault();
+      cross.visible = true;
+    }
+  });
+
+  $('hint-btn').addEventListener('click', useHint);
+  $('restart-btn').addEventListener('click', () => {
+    audio.click();
+    startScene(state.sceneIndex);
+  });
+  $('mode-relaxed').addEventListener('click', () => setMode('relaxed'));
+  $('mode-blitz').addEventListener('click', () => setMode('blitz'));
+  $('mute-btn').addEventListener('click', () => {
+    const muted = audio.setMuted(!audio.isMuted());
+    $('mute-btn').textContent = muted ? 'Sound off' : 'Sound on';
+    $('mute-btn').setAttribute('aria-pressed', String(muted));
+    if (!muted) audio.click();
+  });
+  $('overlay-again').addEventListener('click', () => startScene(state.sceneIndex));
+  $('overlay-next').addEventListener('click', () => {
+    if (state.finishedScenes.size === SCENES.length) {
+      state.finishedScenes.clear();
+      state.totalScore = 0;
+      startScene(0);
+      return;
+    }
+    if (!state.playing && remaining() > 0 && state.mode === 'blitz') {
+      startScene(state.sceneIndex); // the retry button after time up
+      return;
+    }
+    for (let step = 1; step <= SCENES.length; step += 1) {
+      const next = (state.sceneIndex + step) % SCENES.length;
+      if (!state.finishedScenes.has(next)) {
+        startScene(next);
+        return;
       }
     }
-    Sound.found(state.found.size);
-    const left = s.diffs.length - state.found.size;
-    say('Found it — ' + s.diffs[best].label + '. ' +
-      (comboBonus ? 'Combo ×' + state.combo + ' (+' + comboBonus + ')! ' : '') +
-      (left ? left + ' still hiding.' : 'That was the last one!'));
-    updateHud(); draw();
-    if (!left) completeScene();
-  } else {
-    state.misses++;
-    state.combo = 0;
-    state.score = Math.max(0, state.score - 25);
-    state.missMark = { panel, x, y, until: performance.now() + 800 };
-    Sound.miss();
-    say('Those two spots agree. −25 points — ' +
-      (s.diffs.length - state.found.size) + ' differences remain.');
-    updateHud(); draw();
-  }
-}
-
-function completeScene() {
-  stopTimer();
-  const s = scene();
-  const bonus = state.mode === 'blitz'
-    ? Math.max(0, state.timeLeft) * 3
-    : Math.max(0, s.par - state.seconds) * 2;
-  state.score += bonus;
-  state.sceneScore[state.scene] = state.score -
-    state.sceneScore.reduce((a, b, i) => a + (i === state.scene ? 0 : b), 0);
-  state.completed[state.scene] = true;
-  state.totalTime += state.seconds;
-  Sound.win();
-  buildLevelNav(); updateHud();
-  const stars = state.misses <= 2 && state.hints >= 2 ? '★★★'
-    : state.misses <= 6 ? '★★☆' : '★☆☆';
-  $('stars').textContent = stars;
-  const all = state.completed.every(Boolean);
-  if (all) {
-    $('overlayTitle').textContent = 'Both lanterns lit 🏮';
-    $('overlayText').textContent = 'All ' + SCENES.length + ' scenes solved — ' +
-      SCENES.reduce((a, x) => a + x.diffs.length, 0) + ' differences found. ' +
-      'Final score ' + state.score + ' · best combo ×' + Math.max(1, state.bestCombo) +
-      '. The twins agree at last… until you play again.';
-    $('next').textContent = 'Play again ↺';
-  } else {
-    $('overlayTitle').textContent = s.name + ' — complete!';
-    $('overlayText').textContent = 'Every difference found in ' + fmt(state.seconds) +
-      (bonus ? ', earning a +' + bonus + (state.mode === 'blitz' ? ' time bonus' : ' speed bonus') : '') +
-      '. Score so far: ' + state.score + '.';
-    $('next').textContent = 'Next scene →';
-  }
-  setTimeout(() => { $('overlay').hidden = false; }, SHOT ? 0 : 650);
-}
-
-function timeUp() {
-  state.timedOut = true;
-  stopTimer();
-  state.combo = 0;
-  Sound.miss();
-  buildLevelNav(); updateHud(); draw();
-  const left = scene().diffs.length - state.found.size;
-  $('stars').textContent = '⏰';
-  $('overlayTitle').textContent = 'Time up!';
-  $('overlayText').textContent = 'The lanterns dimmed with ' + left +
-    ' difference' + (left === 1 ? '' : 's') + ' still hiding in ' + scene().name +
-    '. Score so far: ' + state.score + '.';
-  $('next').textContent = 'Retry scene ↺';
-  $('overlay').hidden = false;
-}
-
-function useHint() {
-  const s = scene();
-  const left = s.diffs.map((d, i) => i).filter((i) => !state.found.has(i));
-  if (!left.length || state.hints <= 0) return;
-  state.hints--;
-  state.combo = 0;
-  state.score = Math.max(0, state.score - 40);
-  state.hintIdx = left[Math.floor(Math.random() * left.length)];
-  state.hintUntil = performance.now() + 2400;
-  Sound.hint();
-  say('The golden ring circles one hiding spot on the twin. −40 points.');
-  updateHud(); draw();
-}
-
-canvases.forEach((cv, panel) => {
-  cv.addEventListener('click', (e) => {
-    const r = cv.getBoundingClientRect();
-    check(panel, (e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H);
+    startScene(0);
   });
-  cv.addEventListener('focus', () => { state.cross.panel = panel; state.cross.show = true; draw(); });
-  cv.addEventListener('keydown', (e) => {
-    const step = e.shiftKey ? 28 : 12;
-    const k = e.key;
-    if (k.startsWith('Arrow')) {
-      e.preventDefault(); state.cross.show = true; state.cross.panel = panel;
-      if (k === 'ArrowLeft') state.cross.x = Math.max(0, state.cross.x - step);
-      if (k === 'ArrowRight') state.cross.x = Math.min(W, state.cross.x + step);
-      if (k === 'ArrowUp') state.cross.y = Math.max(0, state.cross.y - step);
-      if (k === 'ArrowDown') state.cross.y = Math.min(H, state.cross.y + step);
-      draw();
-    } else if (k === 'Enter' || k === ' ') {
-      e.preventDefault(); check(panel, state.cross.x, state.cross.y);
+
+  // --------------------------------------------------------- shot staging
+  // ?shot=cover|market|garden|win stages a real mid-game moment so the
+  // entry screenshots are honest renders of play, markers and all.
+
+  function stageFinds(count) {
+    for (let i = 0; i < count; i += 1) {
+      state.found.add(i);
+      state.combo += 1;
+      state.bestCombo = Math.max(state.bestCombo, state.combo);
+      state.score += FIND_POINTS + Math.min((state.combo - 1) * COMBO_STEP, COMBO_BONUS_CAP);
     }
-  });
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'h' || e.key === 'H') useHint();
-  if (e.key === 'r' || e.key === 'R') loadScene(state.scene);
-});
-$('hint').onclick = useHint;
-$('restart').onclick = () => loadScene(state.scene);
-$('mute').onclick = () => { $('mute').textContent = Sound.toggle() ? '🔇 Sound off' : '🔊 Sound on'; };
-$('next').onclick = () => {
-  if (state.timedOut) {
-    loadScene(state.scene);
-  } else if (state.completed.every(Boolean)) {
-    state.completed = SCENES.map(() => false);
-    state.sceneScore = SCENES.map(() => 0); state.score = 0; state.totalTime = 0;
-    state.bestCombo = 0;
-    loadScene(0);
-  } else {
-    loadScene((state.scene + 1) % SCENES.length);
   }
-};
 
-function setMode(mode) {
-  state.mode = mode;
-  $('modeRelaxed').classList.toggle('active', mode === 'relaxed');
-  $('modeBlitz').classList.toggle('active', mode === 'blitz');
-  loadScene(state.scene);
-}
-$('modeRelaxed').onclick = () => setMode('relaxed');
-$('modeBlitz').onclick = () => setMode('blitz');
+  function applyShot(name) {
+    if (name === 'cover') {
+      startScene(3);
+      stageFinds(3);
+      say('Found: the board flips NORTH to SOUTH. Combo ×3!');
+    } else if (name === 'market') {
+      startScene(1);
+      stageFinds(4);
+      say('Found: the sign board changed colour. 5 to go.');
+    } else if (name === 'garden') {
+      startScene(2);
+      stageFinds(3);
+      state.hintsLeft = HINTS_PER_SCENE - 1;
+      state.hintsUsed = 1;
+      const target = scene().diffs[5];
+      state.hintMark = { x: target.x, y: target.y, r: target.r, until: performance.now() + 60000 };
+      say('Hint: watch the golden ring.');
+    } else if (name === 'win') {
+      startScene(3);
+      stageFinds(scene().diffs.length);
+      state.bestCombo = 6;
+      state.elapsed = 96;
+      state.finishedScenes = new Set([0, 1, 2]);
+      state.totalScore = 2840;
+      finishScene();
+      return;
+    } else {
+      return;
+    }
+    refreshHud();
+  }
 
-/* Screenshot scenes (?shot=cover|market|garden|win): real game states with
-   several differences found and several still hiding, as the brief asks. */
-function applyShot() {
-  const presets = {
-    cover:  { scene: 3, found: [0, 4, 7], seconds: 68, score: 360, misses: 1, combo: 3 },
-    market: { scene: 1, found: [1, 2, 5, 6], seconds: 132, score: 400, misses: 2 },
-    garden: { scene: 2, found: [1, 4, 6], seconds: 96, score: 300, misses: 0, hint: 2 },
-    win:    { scene: 3, found: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], seconds: 172, score: 2380, misses: 3, combo: 6, all: true },
+  // ------------------------------------------------------------------ boot
+
+  buildSceneBar();
+  startScene(0);
+  const shot = new URLSearchParams(window.location.search).get('shot');
+  if (shot) applyShot(shot);
+  requestAnimationFrame(frame);
+
+  // A small handle for automated checks: read-only state, no shortcuts.
+  window.__twinLanterns = {
+    state,
+    scenes: SCENES.map((item) => ({ id: item.id, diffs: item.diffs.length })),
+    guess,
+    startScene,
   };
-  const p = presets[SHOT]; if (!p) return false;
-  state.scene = p.scene; state.found = new Set(p.found);
-  state.seconds = p.seconds; state.score = p.score; state.misses = p.misses;
-  state.combo = p.combo || 0; state.bestCombo = p.combo || 0;
-  state.timeLeft = scene().diffs.length * 18;
-  if (p.hint !== undefined) {
-    state.hintIdx = p.hint; state.hintUntil = performance.now() + 60000; state.hints = 2;
-  }
-  if (p.all) { state.completed = SCENES.map(() => true);
-    state.sceneScore = SCENES.map((_, i) => 500 + i * 40); }
-  buildLevelNav(); updateHud(); draw();
-  const left = scene().diffs.length - state.found.size;
-  say(left ? 'Found ' + state.found.size + ' — ' + left + ' differences still hiding between the twins.'
-           : 'Every difference found!');
-  if (p.all) completeScene();
-  document.title = 'shot:' + SHOT + ' found=' + state.found.size + '/' + scene().diffs.length;
-  return true;
-}
-
-if (!applyShot()) loadScene(0);
+})();

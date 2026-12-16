@@ -1,1 +1,1 @@
-[{"name":"1-cover.jpg","query":"?shot=cover"},{"name":"2-market.jpg","query":"?shot=market"},{"name":"3-garden.jpg","query":"?shot=garden"},{"name":"4-win.jpg","query":"?shot=win"}]
+{"shots":[{"file":"screenshots/1-cover.jpg","url":"game/index.html?shot=cover"},{"file":"screenshots/2-market.jpg","url":"game/index.html?shot=market"},{"file":"screenshots/3-garden.jpg","url":"game/index.html?shot=garden"},{"file":"screenshots/4-win.jpg","url":"game/index.html?shot=win"}],"viewport":{"height":900,"width":1280}}
