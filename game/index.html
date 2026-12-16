@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Twin Lanterns — Spot the Difference</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="lantern" aria-hidden="true"><span></span></div>
+    <div>
+      <h1>The Twin Lanterns</h1>
+      <p>Four scenes, two pictures each, one quiet lie after another. Chain finds for combo bonuses — or race the Blitz clock.</p>
+    </div>
+  </div>
+  <div class="hud" role="status" aria-label="Game status">
+    <div class="stat big"><label>Remaining</label><strong id="remaining">7</strong></div>
+    <div class="stat"><label>Found</label><strong id="found">0 / 7</strong></div>
+    <div class="stat" id="timeStat"><label>Time</label><strong id="time">0:00</strong></div>
+    <div class="stat"><label>Score</label><strong id="score">0</strong></div>
+    <div class="stat"><label>Misses</label><strong id="misses">0</strong></div>
+    <div class="stat" id="comboStat"><label>Combo</label><strong id="combo">—</strong></div>
+  </div>
+</header>
+
+<nav id="levels" aria-label="Scenes"></nav>
+<nav id="modes" aria-label="Mode">
+  <button id="modeRelaxed" type="button" class="active">🕯 Relaxed</button>
+  <button id="modeBlitz" type="button">⏱ Blitz — beat the clock</button>
+</nav>
+
+<main>
+  <figure class="panel">
+    <figcaption>Original</figcaption>
+    <div class="frame"><canvas id="left" width="560" height="420" tabindex="0" aria-label="Original picture. Click a difference, or move the crosshair with arrow keys and press Enter."></canvas></div>
+  </figure>
+  <div class="divider" aria-hidden="true"><span id="versus">✦</span></div>
+  <figure class="panel">
+    <figcaption>The twin</figcaption>
+    <div class="frame"><canvas id="right" width="560" height="420" tabindex="0" aria-label="Twin picture. Click a difference, or move the crosshair with arrow keys and press Enter."></canvas></div>
+  </figure>
+</main>
+
+<div id="trail" aria-hidden="true"></div>
+
+<section class="controls">
+  <button id="hint" type="button">💡 Hint <span id="hintsLeft">(3)</span></button>
+  <button id="restart" type="button">↺ Restart scene</button>
+  <button id="mute" type="button">🔊 Sound on</button>
+  <p id="message" role="status">Click either picture where they disagree. Consecutive finds build a combo; wrong guesses cost 25 points and break it.</p>
+  <p class="keys">Keyboard: arrows move the crosshair · Enter checks · Tab switches picture · H hint · R restart</p>
+</section>
+
+<div id="overlay" hidden>
+  <div class="card">
+    <div id="stars" aria-hidden="true">★★★</div>
+    <h2 id="overlayTitle">Scene complete</h2>
+    <p id="overlayText"></p>
+    <button id="next" type="button">Next scene →</button>
+  </div>
+</div>
+
+<script src="src/scenes.js"></script>
+<script src="src/audio.js"></script>
+<script src="src/main.js"></script>
+</body>
+</html>
