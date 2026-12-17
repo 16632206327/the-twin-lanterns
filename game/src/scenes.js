@@ -1,4 +1,4 @@
-// The Twin Lanterns — the four scenes, painted entirely in code.
+// The Twin Lanterns — six scenes, painted entirely in code.
 //
 // No image assets anywhere: every sky, roof, lantern and snowdrift is a
 // canvas path. Each scene draws itself twice, once per twin; the `side`
@@ -753,6 +753,223 @@
     ctx.globalAlpha = 1;
   }
 
+  // ----------------------------------------------------- scene 5: temple fair
+
+  function drawTemple(ctx, side) {
+    skyGradient(ctx, [[0, '#1a1440'], [0.55, '#3a2560'], [1, '#6b3460']]);
+    stars(ctx, 5505, 70, 170, 0.85);
+    // Diff 1: a firework bursts only in the right twin.
+    if (side) {
+      const cx = 470; const cy = 78;
+      for (let i = 0; i < 18; i += 1) {
+        const a = (i / 18) * Math.PI * 2;
+        line(ctx, cx + Math.cos(a) * 10, cy + Math.sin(a) * 10,
+          cx + Math.cos(a) * 42, cy + Math.sin(a) * 42,
+          i % 2 ? '#ffd166' : '#ff8ac2', 2.6);
+        circle(ctx, cx + Math.cos(a) * 48, cy + Math.sin(a) * 48, 2.6, '#fff3b0');
+      }
+      circle(ctx, cx, cy, 5, '#ffffff');
+    } else {
+      circle(ctx, 470, 78, 17, '#f6ecd9');
+      circle(ctx, 480, 72, 14, '#241a4e');
+    }
+    // Temple hall with double eaves.
+    rect(ctx, 150, 218, 260, 118, '#5a2e35');
+    poly(ctx, [[128, 222], [432, 222], [392, 178], [168, 178]], '#2e2148');
+    poly(ctx, [[128, 222], [432, 222], [420, 210], [140, 210]], '#8a5a2e');
+    poly(ctx, [[176, 180], [384, 180], [352, 142], [208, 142]], '#241a3e');
+    // Diff 2: the roof ridge ornament changes colour.
+    circle(ctx, 280, 136, 10, side ? '#3ddc97' : '#ffd166');
+    line(ctx, 280, 146, 280, 128, '#ffd166', 3);
+    // Pillars and doors.
+    for (const px of [168, 216, 330, 378]) rect(ctx, px, 222, 14, 114, '#8a3a34');
+    rect(ctx, 252, 252, 56, 84, '#3a1e28');
+    circle(ctx, 274, 296, 4, '#ffd166');
+    circle(ctx, 286, 296, 4, '#ffd166');
+    for (const wx of [188, 344]) {
+      // Diff 3: the right window goes dark in the right twin.
+      const lit = !(side && wx === 344);
+      rect(ctx, wx, 246, 30, 40, lit ? '#ffca7a' : '#241428');
+      line(ctx, wx + 15, 246, wx + 15, 286, '#5a2e35', 3);
+    }
+    // Diff 4: the hanging plaque changes its character colour.
+    roundRect(ctx, 238, 196, 84, 34, 5, '#241428');
+    ctx.fillStyle = side ? '#5ec8ff' : '#ffe9b0';
+    ctx.font = 'bold 23px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('庙 会', 280, 221);
+    lantern(ctx, 140, 252, 1.05, '#ff6b5e');
+    lantern(ctx, 420, 252, 1.05, '#ff6b5e');
+    // Diff 5: the middle lantern is missing in the right twin.
+    if (!side) lantern(ctx, 280, 258, 0.9, '#ffb84d');
+    bulbString(ctx, 0, 120, 200, 104, 18, 10, {});
+    // Diff 6: one bulb on the right string is green.
+    bulbString(ctx, 360, 104, 560, 124, 18, 10,
+      side ? { recolorAt: 6, recolor: '#3ddc97' } : {});
+    // Stone lions. Diff 7: the left lion holds a red ball only on the left.
+    for (const lx of [104, 440]) {
+      ellipse(ctx, lx, 352, 26, 20, '#8a94b8');
+      circle(ctx, lx, 322, 17, '#9aa4c4');
+      circle(ctx, lx - 6, 318, 2.6, '#241a3e');
+      circle(ctx, lx + 6, 318, 2.6, '#241a3e');
+      rect(ctx, lx - 28, 368, 56, 12, '#6a7498');
+    }
+    if (!side) circle(ctx, 128, 362, 10, '#e63950');
+    // Fair stalls with candy and toys.
+    rect(ctx, 0, 336, W, H - 336, '#2a1e44');
+    const rand = seeded(606);
+    for (let i = 0; i < 46; i += 1) {
+      ctx.globalAlpha = 0.1 + rand() * 0.2;
+      ellipse(ctx, rand() * W, 344 + rand() * 66, 14 + rand() * 16, 3.2, '#c8a8e8');
+    }
+    ctx.globalAlpha = 1;
+    // Diff 8: the candy floss changes colour.
+    line(ctx, 196, 402, 196, 368, '#e8dcc0', 3);
+    ellipse(ctx, 196, 350, 20, 24, side ? '#5ec8ff' : '#ff8ac2');
+    ellipse(ctx, 188, 340, 9, 12, 'rgba(255,255,255,0.45)');
+    // Diff 9: a drum appears in the right twin.
+    if (side) {
+      ellipse(ctx, 356, 388, 30, 12, '#e8dcc0');
+      rect(ctx, 326, 388, 60, 22, '#b03a2e');
+      ellipse(ctx, 356, 410, 30, 8, '#8a2a22');
+      line(ctx, 338, 372, 352, 386, '#e8dcc0', 3.4);
+      line(ctx, 374, 372, 360, 386, '#e8dcc0', 3.4);
+    }
+    // Diff 10: the pinwheel loses a blade colour swap.
+    line(ctx, 478, 408, 478, 366, '#e8dcc0', 3);
+    for (let i = 0; i < 4; i += 1) {
+      const a = (i / 4) * Math.PI * 2 + 0.5;
+      poly(ctx, [[478, 352],
+        [478 + Math.cos(a) * 24, 352 + Math.sin(a) * 24],
+        [478 + Math.cos(a + 0.9) * 15, 352 + Math.sin(a + 0.9) * 15]],
+        i === 0 && side ? '#3ddc97' : ['#ff5d73', '#ffd166', '#5ec8ff', '#ff8ac2'][i]);
+    }
+    circle(ctx, 478, 352, 4.4, '#fdf6e3');
+    lantern(ctx, 66, 300, 0.8, '#ffd166');
+    lantern(ctx, 500, 300, 0.8, '#ffd166');
+  }
+
+  // ----------------------------------------------------- scene 6: lantern river
+
+  function drawRiver(ctx, side) {
+    skyGradient(ctx, [[0, '#0a1a3a'], [0.5, '#14305c'], [1, '#1d4a6b']]);
+    stars(ctx, 6606, 80, 190, 0.9);
+    // Diff 1: the moon reflection doubles in the right twin.
+    circle(ctx, 96, 64, 22, '#f6ecd9');
+    circle(ctx, 107, 58, 18, '#0e2247');
+    poly(ctx, [[0, 238], [130, 186], [270, 226], [410, 192], [560, 232], [560, 420], [0, 420]],
+      '#16324e');
+    pine(ctx, 44, 258, 104, '#0e2c3a', '#16404e');
+    pine(ctx, 516, 252, 112, '#0e2c3a', '#16404e');
+    // Arched bridge.
+    ctx.beginPath();
+    ctx.arc(280, 352, 190, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.strokeStyle = '#7a4a34';
+    ctx.lineWidth = 17;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(280, 352, 190, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.strokeStyle = '#96603f';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    for (let i = 0; i <= 10; i += 1) {
+      const a = Math.PI * (1.1 + i * 0.08);
+      const x = 280 + Math.cos(a) * 190;
+      const y = 352 + Math.sin(a) * 190;
+      rect(ctx, x - 3, y - 30, 6, 30, '#5a3428');
+    }
+    // Diff 2: a lantern on the bridge peak changes colour.
+    lantern(ctx, 280, 128, 0.95, side ? '#5ec8ff' : '#ff6b5e');
+    lantern(ctx, 168, 168, 0.8, '#ffb84d');
+    lantern(ctx, 392, 168, 0.8, '#ffb84d');
+    // River.
+    const water = ctx.createLinearGradient(0, 300, 0, H);
+    water.addColorStop(0, '#1d5a7d');
+    water.addColorStop(1, '#0a2a4a');
+    ctx.fillStyle = water;
+    ctx.fillRect(0, 302, W, H - 302);
+    const rand = seeded(707);
+    for (let i = 0; i < 54; i += 1) {
+      ctx.globalAlpha = 0.12 + rand() * 0.26;
+      rect(ctx, rand() * W, 310 + rand() * 100, 10 + rand() * 26, 2.2, '#bfe6f2');
+    }
+    ctx.globalAlpha = 1;
+    if (side) {
+      for (let i = 0; i < 7; i += 1) {
+        ctx.globalAlpha = 0.3 - i * 0.035;
+        rect(ctx, 66 + (i % 2) * 22, 314 + i * 14, 44 - i * 3, 3, '#f6ecd9');
+      }
+      ctx.globalAlpha = 1;
+    }
+    // Floating lanterns. Diff 3: one extra drifts in on the right.
+    const floats = [[120, 356], [238, 384], [368, 352], [472, 388]];
+    if (side) floats.push([302, 402]);
+    for (const [fx, fy] of floats) {
+      ellipse(ctx, fx, fy + 12, 24, 5, 'rgba(255,190,90,0.35)');
+      poly(ctx, [[fx - 15, fy + 8], [fx + 15, fy + 8], [fx + 9, fy - 8], [fx - 9, fy - 8]],
+        '#ff8a5e');
+      circle(ctx, fx, fy - 2, 4.6, '#ffe98a');
+    }
+    // Ferry boat centre. Diff 4: its canopy stripe changes colour.
+    poly(ctx, [[196, 330], [364, 330], [336, 356], [224, 356]], '#4a2f3d');
+    rect(ctx, 196, 322, 168, 9, '#6b4630');
+    poly(ctx, [[222, 322], [338, 322], [318, 288], [242, 288]],
+      side ? '#2e8f86' : '#b03a2e');
+    poly(ctx, [[242, 288], [318, 288], [306, 276], [254, 276]], '#8a5a2e');
+    lantern(ctx, 280, 306, 0.72, '#ffd166');
+    // Diff 5: the ferryman's hat appears only in the left twin.
+    circle(ctx, 352, 300, 9, '#e8b88a');
+    rect(ctx, 344, 308, 16, 22, '#2e4a7d');
+    if (!side) poly(ctx, [[338, 296], [366, 296], [352, 282]], '#e8d9ae');
+    line(ctx, 360, 316, 392, 348, '#6b4630', 4);
+    // Diff 6: a heron stands in the shallows only in the right twin.
+    if (side) {
+      ellipse(ctx, 66, 384, 17, 10, '#dfe8fb');
+      line(ctx, 78, 378, 92, 352, '#dfe8fb', 5);
+      circle(ctx, 94, 350, 6, '#dfe8fb');
+      poly(ctx, [[99, 350], [116, 354], [99, 356]], '#ffb84d');
+      line(ctx, 62, 392, 62, 410, '#8a94b8', 2.6);
+      line(ctx, 72, 392, 74, 410, '#8a94b8', 2.6);
+    }
+    // Reeds. Diff 7: one reed head turns gold.
+    for (let i = 0; i < 9; i += 1) {
+      const rx = 452 + i * 12;
+      line(ctx, rx, 420, rx + (i % 3 - 1) * 7, 356 + (i % 4) * 9, '#2e7d5b', 3);
+      ellipse(ctx, rx + (i % 3 - 1) * 7, 350 + (i % 4) * 9, 4.6, 10,
+        i === 4 && side ? '#ffd166' : '#7a4a2e');
+    }
+    // Diff 8: fireflies gather only in the left twin.
+    if (!side) {
+      const flies = seeded(808);
+      for (let i = 0; i < 16; i += 1) {
+        const fx = 30 + flies() * 180;
+        const fy = 210 + flies() * 90;
+        ctx.globalAlpha = 0.5 + flies() * 0.5;
+        circle(ctx, fx, fy, 2.6, '#ffe98a');
+      }
+      ctx.globalAlpha = 1;
+    }
+    // Diff 9: the distant pagoda window lights up on the right.
+    poly(ctx, [[452, 238], [512, 238], [482, 196]], '#12283e');
+    rect(ctx, 462, 238, 40, 44, '#16324e');
+    poly(ctx, [[456, 240], [508, 240], [482, 216]], '#0e2247');
+    rect(ctx, 474, 250, 16, 20, side ? '#ffca7a' : '#0a1a3a');
+    // Diff 10: a kite crosses the sky only in the right twin.
+    if (side) {
+      poly(ctx, [[404, 62], [428, 88], [404, 118], [380, 88]], '#ff5d73');
+      poly(ctx, [[404, 62], [428, 88], [404, 88]], '#ffd166');
+      ctx.beginPath();
+      ctx.moveTo(404, 118);
+      ctx.quadraticCurveTo(388, 146, 404, 172);
+      ctx.strokeStyle = 'rgba(238,241,255,0.8)';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    } else {
+      gull(ctx, 404, 88, 1, '#bfe6f2');
+      gull(ctx, 448, 112, 0.8, '#bfe6f2');
+    }
+  }
+
   // ------------------------------------------------------------ the roster
 
   const SCENES = [
@@ -822,6 +1039,42 @@
         { x: 466, y: 389, r: 38, label: 'the suitcase changed colour' },
         { x: 176, y: 392, r: 44, label: 'footprints cross the snow' },
         { x: 286, y: 116, r: 34, label: 'a string bulb is missing' },
+      ],
+    },
+    {
+      id: 'temple',
+      name: 'Temple Fair',
+      par: 190,
+      draw: drawTemple,
+      diffs: [
+        { x: 470, y: 78, r: 48, label: 'a firework replaced the moon' },
+        { x: 280, y: 136, r: 28, label: 'the roof ornament changed colour' },
+        { x: 359, y: 266, r: 30, label: 'a temple window went dark' },
+        { x: 280, y: 213, r: 40, label: 'the plaque characters changed colour' },
+        { x: 280, y: 258, r: 34, label: 'the middle lantern vanished' },
+        { x: 468, y: 132, r: 34, label: 'one bulb burns green' },
+        { x: 128, y: 362, r: 30, label: 'the stone lion dropped its ball' },
+        { x: 196, y: 350, r: 36, label: 'the candy floss changed colour' },
+        { x: 356, y: 392, r: 42, label: 'a festival drum appeared' },
+        { x: 478, y: 352, r: 36, label: 'a pinwheel blade changed colour' },
+      ],
+    },
+    {
+      id: 'river',
+      name: 'Lantern River',
+      par: 200,
+      draw: drawRiver,
+      diffs: [
+        { x: 88, y: 356, r: 48, label: 'the moon doubled in the water' },
+        { x: 280, y: 128, r: 36, label: 'the bridge lantern changed colour' },
+        { x: 302, y: 402, r: 34, label: 'an extra lantern drifts by' },
+        { x: 280, y: 305, r: 48, label: 'the ferry canopy changed colour' },
+        { x: 352, y: 292, r: 30, label: 'the ferryman lost his hat' },
+        { x: 80, y: 372, r: 44, label: 'a heron landed in the shallows' },
+        { x: 500, y: 356, r: 34, label: 'a reed head turned gold' },
+        { x: 110, y: 252, r: 52, label: 'the fireflies scattered' },
+        { x: 482, y: 260, r: 32, label: 'the pagoda window lit up' },
+        { x: 404, y: 92, r: 44, label: 'a kite replaced the gulls' },
       ],
     },
   ];

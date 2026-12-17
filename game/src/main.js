@@ -3,8 +3,10 @@
 // Two canvases show the same scene; scenes.js flips the differences. This
 // file owns everything the player touches: guessing by mouse or keyboard,
 // markers that appear on both twins at once, combo scoring, hints, the
-// Relaxed and Blitz clocks, particles, progress dots and the end-of-scene
-// overlay. Plain static files, no build step, no network.
+// Relaxed, Blitz and Zen clocks, the magnifier and blink-compare tools,
+// particles, progress dots, the persistent star atlas with achievements,
+// and the end-of-scene overlay. Plain static files, no build step, no
+// network. Progress lives in localStorage on the player's own machine.
 
 (function () {
   'use strict';
@@ -44,7 +46,88 @@
     particles: [], // {side, x, y, vx, vy, born, life, color}
     crosshair: { side: 0, x: W / 2, y: H / 2, visible: false },
     lastTick: null,
+    magnifier: false,
+    blink: false,
+    pointer: { side: 0, x: W / 2, y: H / 2, inside: false },
   };
+
+  // ------------------------------------------------------- star atlas meta
+  // Best stars per scene and unlocked achievements persist between visits,
+  // so the six scenes form one long tour instead of six one-off puzzles.
+
+  const ATLAS_KEY = 'twin-lanterns-atlas-v2';
+  const ACHIEVEMENTS = [
+    { id: 'first-light', name: 'First Light', test: (a) => a.cleared >= 1 },
+    { id: 'half-tour', name: 'Half the Tour', test: (a) => a.cleared >= 3 },
+    { id: 'grand-tour', name: 'Grand Tour', test: (a) => a.cleared >= SCENES.length },
+    { id: 'star-collector', name: 'Star Collector', test: (a) => a.stars >= 9 },
+    { id: 'constellation', name: 'Constellation', test: (a) => a.stars >= 18 },
+    { id: 'combo-keeper', name: 'Combo Keeper', test: (a) => a.bestCombo >= 6 },
+    { id: 'eagle-eye', name: 'Eagle Eye', test: (a) => a.perfect >= 1 },
+    { id: 'blitz-runner', name: 'Blitz Runner', test: (a) => a.blitzClears >= 1 },
+  ];
+
+  function loadAtlas() {
+    try {
+      const raw = window.localStorage.getItem(ATLAS_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (err) { /* private mode: play without persistence */ }
+    return { stars: {}, bestCombo: 0, perfect: 0, blitzClears: 0, unlocked: [] };
+  }
+
+  const atlas = loadAtlas();
+
+  function saveAtlas() {
+    try {
+      window.localStorage.setItem(ATLAS_KEY, JSON.stringify(atlas));
+    } catch (err) { /* persistence is a bonus, never a blocker */ }
+  }
+
+  function atlasTotals() {
+    const starValues = SCENES.map((item) => atlas.stars[item.id] || 0);
+    return {
+      stars: starValues.reduce((sum, n) => sum + n, 0),
+      cleared: starValues.filter((n) => n > 0).length,
+      bestCombo: atlas.bestCombo,
+      perfect: atlas.perfect,
+      blitzClears: atlas.blitzClears,
+    };
+  }
+
+  function renderAtlas() {
+    const totals = atlasTotals();
+    const cells = SCENES.map((item) => {
+      const earned = atlas.stars[item.id] || 0;
+      const stars = [1, 2, 3]
+        .map((n) => (n <= earned ? '★' : '<span class="star-off">★</span>'))
+        .join('');
+      return `<span class="atlas-scene">${item.name} ` +
+        `<span class="atlas-stars">${stars}</span></span>`;
+    }).join('');
+    $('atlas').innerHTML =
+      '<span class="atlas-title">Star Atlas</span>' + cells +
+      `<span class="atlas-total">${totals.stars}/18 stars · ` +
+      `${atlas.unlocked.length}/${ACHIEVEMENTS.length} achievements</span>`;
+  }
+
+  function recordAtlas(stars) {
+    const id = scene().id;
+    atlas.stars[id] = Math.max(atlas.stars[id] || 0, stars);
+    atlas.bestCombo = Math.max(atlas.bestCombo, state.bestCombo);
+    if (state.mistakes === 0 && state.hintsUsed === 0) atlas.perfect += 1;
+    if (state.mode === 'blitz') atlas.blitzClears += 1;
+    const totals = atlasTotals();
+    const fresh = [];
+    for (const badge of ACHIEVEMENTS) {
+      if (!atlas.unlocked.includes(badge.id) && badge.test(totals)) {
+        atlas.unlocked.push(badge.id);
+        fresh.push(badge.name);
+      }
+    }
+    saveAtlas();
+    renderAtlas();
+    return fresh;
+  }
 
   const scene = () => SCENES[state.sceneIndex];
   const remaining = () => scene().diffs.length - state.found.size;
@@ -68,10 +151,15 @@
     $('combo-value').textContent = `×${state.combo}`;
     $('combo-cell').classList.toggle('is-hot', state.combo >= 3);
     $('hint-count').textContent = String(state.hintsLeft);
-    $('hint-btn').disabled = !state.playing || state.hintsLeft <= 0;
-    $('clock-label').textContent = state.mode === 'blitz' ? 'Blitz left' : 'Time';
+    $('hint-btn').disabled = !state.playing ||
+      (state.mode !== 'zen' && state.hintsLeft <= 0);
+    $('clock-label').textContent = state.mode === 'blitz' ? 'Blitz left'
+      : state.mode === 'zen' ? 'Zen' : 'Time';
     const clock = $('clock-value');
-    if (state.mode === 'blitz') {
+    if (state.mode === 'zen') {
+      clock.textContent = '∞';
+      clock.classList.remove('is-danger');
+    } else if (state.mode === 'blitz') {
       clock.textContent = formatClock(state.timeLeft);
       clock.classList.toggle('is-danger', state.playing && state.timeLeft <= 30);
     } else {
@@ -88,6 +176,11 @@
     });
     $('mode-relaxed').classList.toggle('is-active', state.mode === 'relaxed');
     $('mode-blitz').classList.toggle('is-active', state.mode === 'blitz');
+    $('mode-zen').classList.toggle('is-active', state.mode === 'zen');
+    $('magnifier-btn').classList.toggle('is-active', state.magnifier);
+    $('magnifier-btn').setAttribute('aria-pressed', String(state.magnifier));
+    $('blink-btn').classList.toggle('is-active', state.blink);
+    $('blink-btn').setAttribute('aria-pressed', String(state.blink));
   }
 
   function buildSceneBar() {
@@ -147,7 +240,9 @@
     startScene(state.sceneIndex);
     say(mode === 'blitz'
       ? `Blitz: ${BLITZ_SECONDS_PER_DIFF} seconds per difference. Beat the clock!`
-      : 'Relaxed: take your time, finish under par for a speed bonus.');
+      : mode === 'zen'
+        ? 'Zen: no clock, no penalties, unlimited hints. Just look.'
+        : 'Relaxed: take your time, finish under par for a speed bonus.');
   }
 
   function starsFor() {
@@ -164,6 +259,9 @@
     if (state.mode === 'blitz') {
       bonus = Math.floor(state.timeLeft) * 3;
       bonusLabel = 'Time bonus';
+    } else if (state.mode === 'zen') {
+      bonus = 0;
+      bonusLabel = 'Zen bonus';
     } else {
       bonus = Math.max(0, Math.floor(scene().par - state.elapsed)) * 2;
       bonusLabel = 'Speed bonus';
@@ -176,9 +274,10 @@
 
     const allDone = state.finishedScenes.size === SCENES.length;
     $('overlay-title').textContent = allDone
-      ? 'All four scenes complete!'
+      ? 'All six scenes complete!'
       : `${scene().name} complete`;
     const stars = starsFor();
+    const freshBadges = recordAtlas(stars);
     $('overlay-stars').innerHTML = [1, 2, 3]
       .map((n) => (n <= stars ? '★' : '<span class="star-off">★</span>'))
       .join('');
@@ -196,6 +295,11 @@
       const totalDiffs = SCENES.reduce((sum, item) => sum + item.diffs.length, 0);
       rows.push(['All scenes', `${totalDiffs} differences`]);
       rows.push(['Grand total', String(state.totalScore)]);
+    }
+    const totals = atlasTotals();
+    rows.push(['Star atlas', `${totals.stars}/18 stars`]);
+    if (freshBadges.length) {
+      rows.push(['Achievement unlocked', freshBadges.join(', ')]);
     }
     $('overlay-stats').innerHTML = rows
       .map(([term, value]) => `<dt>${term}</dt><dd>${value}</dd>`)
@@ -283,24 +387,31 @@
 
     state.mistakes += 1;
     state.combo = 0;
-    state.score = Math.max(0, state.score - WRONG_PENALTY);
+    if (state.mode !== 'zen') {
+      state.score = Math.max(0, state.score - WRONG_PENALTY);
+    }
     state.wrongMarks.push({ side, x, y, until: performance.now() + 650 });
     audio.wrong();
-    say(`Not there. −${WRONG_PENALTY} points, combo broken.`);
+    say(state.mode === 'zen'
+      ? 'Not there. Breathe, and look again.'
+      : `Not there. −${WRONG_PENALTY} points, combo broken.`);
     refreshHud();
   }
 
   function useHint() {
-    if (!state.playing || state.hintsLeft <= 0) return;
+    if (!state.playing) return;
+    if (state.mode !== 'zen' && state.hintsLeft <= 0) return;
     const hidden = scene().diffs
       .map((diff, i) => ({ diff, i }))
       .filter(({ i }) => !state.found.has(i));
     if (hidden.length === 0) return;
     const pick = hidden[Math.floor(Math.random() * hidden.length)];
-    state.hintsLeft -= 1;
+    if (state.mode !== 'zen') {
+      state.hintsLeft -= 1;
+      state.score = Math.max(0, state.score - HINT_PENALTY);
+    }
     state.hintsUsed += 1;
     state.combo = 0;
-    state.score = Math.max(0, state.score - HINT_PENALTY);
     state.hintMark = {
       x: pick.diff.x,
       y: pick.diff.y,
@@ -308,7 +419,9 @@
       until: performance.now() + 2400,
     };
     audio.hint();
-    say(`Hint: watch the golden ring. −${HINT_PENALTY} points.`);
+    say(state.mode === 'zen'
+      ? 'Hint: watch the golden ring.'
+      : `Hint: watch the golden ring. −${HINT_PENALTY} points.`);
     refreshHud();
   }
 
@@ -341,6 +454,16 @@
     ctx.lineWidth = 2.6;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+
+  function line2(ctx, x1, y1, x2, y2) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
     ctx.stroke();
   }
 
@@ -392,6 +515,52 @@
       ctx.fillStyle = particle.color;
       ctx.fill();
       ctx.globalAlpha = 1;
+    }
+
+    // Blink-compare: the right twin flashes over the left twice a second,
+    // so anything that changed visibly jumps while the rest sits still.
+    if (state.blink && side === 0 && state.playing &&
+        Math.floor(now / 450) % 2 === 1) {
+      ctx.save();
+      ctx.globalAlpha = 0.92;
+      scene().draw(ctx, 1);
+      ctx.restore();
+      ctx.fillStyle = 'rgba(7,11,29,0.78)';
+      ctx.fillRect(10, 10, 148, 26);
+      ctx.fillStyle = '#ffd166';
+      ctx.font = 'bold 15px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('BLINK: right twin', 20, 28);
+    }
+
+    // Magnifier: a 2x lens that follows the pointer on either picture,
+    // repainting the scene inside the lens at double scale.
+    if (state.magnifier && state.pointer.inside &&
+        state.pointer.side === side && state.playing) {
+      const { x, y } = state.pointer;
+      const lensR = 86;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, lensR, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.translate(x, y);
+      ctx.scale(2, 2);
+      ctx.translate(-x, -y);
+      scene().draw(ctx, side);
+      for (const i of state.found) drawMarker(ctx, scene().diffs[i], now);
+      ctx.restore();
+      ctx.beginPath();
+      ctx.arc(x, y, lensR, 0, Math.PI * 2);
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 3.4;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, lensR + 5, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,209,102,0.35)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      line2(ctx, x + lensR * 0.72, y + lensR * 0.72,
+        x + lensR * 1.08, y + lensR * 1.08);
     }
 
     if (state.crosshair.visible && state.crosshair.side === side && state.playing) {
@@ -461,7 +630,32 @@
       state.crosshair = { side, x: point.x, y: point.y, visible: false };
       guess(side, point.x, point.y);
     });
+    canvas.addEventListener('pointermove', (event) => {
+      const point = canvasPoint(canvas, event);
+      state.pointer = { side, x: point.x, y: point.y, inside: true };
+    });
+    canvas.addEventListener('pointerleave', () => {
+      if (state.pointer.side === side) state.pointer.inside = false;
+    });
   });
+
+  function toggleMagnifier() {
+    state.magnifier = !state.magnifier;
+    audio.click();
+    say(state.magnifier
+      ? 'Magnifier on: hover either picture to zoom in. Clicks still guess.'
+      : 'Magnifier off.');
+    refreshHud();
+  }
+
+  function toggleBlink() {
+    state.blink = !state.blink;
+    audio.click();
+    say(state.blink
+      ? 'Blink compare on: changed spots jump, the rest sits still.'
+      : 'Blink compare off.');
+    refreshHud();
+  }
 
   document.addEventListener('keydown', (event) => {
     const key = event.key;
@@ -478,6 +672,14 @@
     }
     if (key === 'r' || key === 'R') {
       startScene(state.sceneIndex);
+      return;
+    }
+    if (key === 'm' || key === 'M') {
+      toggleMagnifier();
+      return;
+    }
+    if (key === 'b' || key === 'B') {
+      toggleBlink();
       return;
     }
     const step = event.shiftKey ? 26 : 11;
@@ -504,6 +706,9 @@
   });
   $('mode-relaxed').addEventListener('click', () => setMode('relaxed'));
   $('mode-blitz').addEventListener('click', () => setMode('blitz'));
+  $('mode-zen').addEventListener('click', () => setMode('zen'));
+  $('magnifier-btn').addEventListener('click', toggleMagnifier);
+  $('blink-btn').addEventListener('click', toggleBlink);
   $('mute-btn').addEventListener('click', () => {
     const muted = audio.setMuted(!audio.isMuted());
     $('mute-btn').textContent = muted ? 'Sound off' : 'Sound on';
@@ -547,28 +752,27 @@
 
   function applyShot(name) {
     if (name === 'cover') {
-      startScene(3);
-      stageFinds(3);
-      say('Found: the board flips NORTH to SOUTH. Combo ×3!');
+      startScene(4);
+      stageFinds(4);
+      state.magnifier = true;
+      state.pointer = { side: 1, x: 356, y: 392, inside: true };
+      say('Found: the plaque characters changed colour. Combo ×4!');
     } else if (name === 'market') {
       startScene(1);
       stageFinds(4);
       say('Found: the sign board changed colour. 5 to go.');
     } else if (name === 'garden') {
-      startScene(2);
+      startScene(5);
       stageFinds(3);
-      state.hintsLeft = HINTS_PER_SCENE - 1;
-      state.hintsUsed = 1;
-      const target = scene().diffs[5];
-      state.hintMark = { x: target.x, y: target.y, r: target.r, until: performance.now() + 60000 };
-      say('Hint: watch the golden ring.');
+      state.blink = true;
+      say('Blink compare on: changed spots jump, the rest sits still.');
     } else if (name === 'win') {
-      startScene(3);
+      startScene(5);
       stageFinds(scene().diffs.length);
-      state.bestCombo = 6;
-      state.elapsed = 96;
-      state.finishedScenes = new Set([0, 1, 2]);
-      state.totalScore = 2840;
+      state.bestCombo = 7;
+      state.elapsed = 112;
+      state.finishedScenes = new Set([0, 1, 2, 3, 4]);
+      state.totalScore = 5120;
       finishScene();
       return;
     } else {
@@ -580,6 +784,7 @@
   // ------------------------------------------------------------------ boot
 
   buildSceneBar();
+  renderAtlas();
   startScene(0);
   const shot = new URLSearchParams(window.location.search).get('shot');
   if (shot) applyShot(shot);

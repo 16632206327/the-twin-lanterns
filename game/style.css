@@ -459,6 +459,69 @@ h1 {
   gap: 10px;
 }
 
+/* ------------------------------------------------------- spec + atlas bar */
+
+#spec-banner {
+  margin: 8px auto 0;
+  max-width: 760px;
+  padding: 7px 16px;
+  border: 1px solid var(--panel-edge);
+  border-radius: 999px;
+  background: rgba(255, 184, 77, 0.1);
+  color: #ffe9b0;
+  font-size: 13.5px;
+  letter-spacing: 0.03em;
+}
+
+#atlas {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px 18px;
+  margin: 0 auto 12px;
+  max-width: 980px;
+  padding: 9px 18px;
+  background: var(--card);
+  border: 1px solid rgba(168, 178, 216, 0.22);
+  border-radius: var(--radius);
+  font-size: 13.5px;
+  color: var(--ink-dim);
+}
+
+#atlas .atlas-title {
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-size: 11.5px;
+  color: var(--lantern);
+}
+
+#atlas .atlas-scene {
+  white-space: nowrap;
+}
+
+#atlas .atlas-stars {
+  color: var(--gold);
+  letter-spacing: 2px;
+}
+
+#atlas .atlas-stars .star-off {
+  color: rgba(168, 178, 216, 0.35);
+}
+
+#atlas .atlas-total {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.tool-btn.is-active {
+  background: linear-gradient(180deg, #9be8c4, var(--jade));
+  border-color: var(--jade);
+  color: #06281a;
+  font-weight: 650;
+}
+
 /* -------------------------------------------------------------- small widths */
 
 @media (max-width: 900px) {

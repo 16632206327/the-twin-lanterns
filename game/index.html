@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>The Twin Lanterns — Spot the Difference</title>
+<title>The Twin Lanterns — 6 Scenes · 56 Differences · 3 Modes</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -13,11 +13,14 @@
     <div class="title-block">
       <h1>The Twin Lanterns</h1>
       <p class="tagline">Two pictures, almost twins. Click where they disagree.</p>
+      <p id="spec-banner">6 hand-painted scenes · 56 differences · 3 modes ·
+        combo scoring · magnifier &amp; blink-compare tools · star atlas</p>
     </div>
     <div class="lantern lantern-right" aria-hidden="true"></div>
   </header>
 
   <nav id="scene-bar" aria-label="Scenes"></nav>
+  <section id="atlas" aria-label="Star atlas"></section>
 
   <section id="hud" aria-label="Game status">
     <div class="hud-cell hud-remaining">
@@ -61,6 +64,11 @@
     <div class="control-group" role="group" aria-label="Mode">
       <button id="mode-relaxed" class="btn mode-btn is-active" type="button">Relaxed</button>
       <button id="mode-blitz" class="btn mode-btn" type="button">Blitz</button>
+      <button id="mode-zen" class="btn mode-btn" type="button">Zen</button>
+    </div>
+    <div class="control-group" role="group" aria-label="Tools">
+      <button id="magnifier-btn" class="btn tool-btn" type="button" aria-pressed="false">Magnifier <kbd>M</kbd></button>
+      <button id="blink-btn" class="btn tool-btn" type="button" aria-pressed="false">Blink compare <kbd>B</kbd></button>
     </div>
     <div class="control-group">
       <button id="hint-btn" class="btn" type="button">Hint <kbd>H</kbd></button>
@@ -73,8 +81,11 @@
   <p class="howto">
     Mouse: click either picture. Keyboard: arrows move the crosshair,
     <kbd>Enter</kbd> guesses, <kbd>Tab</kbd> switches picture,
-    <kbd>H</kbd> hint, <kbd>R</kbd> restart. Wrong guesses cost 25 points;
-    hints cost 40. Chain finds without a miss to build your combo.
+    <kbd>H</kbd> hint, <kbd>R</kbd> restart, <kbd>M</kbd> magnifier,
+    <kbd>B</kbd> blink-compare (the right twin flashes over the left).
+    Wrong guesses cost 25 points; hints cost 40. Chain finds without a
+    miss to build your combo. Finish scenes to light the star atlas —
+    18 stars and 8 achievements await across the six scenes.
   </p>
 </div>
 

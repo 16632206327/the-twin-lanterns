@@ -1,5 +1,6 @@
 // The Twin Lanterns — hand-in program for the make.fun bounty
 // "Make the best spot the difference game".
+// Upgraded edition: six scenes, 56 differences, three modes, star atlas.
 //
 // Copies the playable game and its screenshots into the output directory
 // and writes dossier.json next to them using the kit's own library, so the
